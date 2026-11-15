@@ -106,14 +106,6 @@ IPv6 is off by default, as Docker networks don't have it unless configured. To t
 
 Check it with `docker exec aria2 wget -qO- https://api6.ipify.org`, which prints the container's IPv6 address.
 
-## Image tags
-
-| Tag | Built from |
-|---|---|
-| `latest` | `main`, rebuilt weekly |
-| `1.2.3`, `1.2` | Git tags `v1.2.3` |
-| `sha-<commit>` | Every published commit |
-
 ## How to build
 
 - Install [Docker](https://docs.docker.com/get-docker/)
