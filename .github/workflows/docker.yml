@@ -62,7 +62,7 @@ jobs:
             curl -sS http://127.0.0.1:6800/jsonrpc \
               -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[\"token:$2\"]}"
           }
-          for i in $(seq 1 20); do rpc aria2.getVersion ci-secret 2>/dev/null | jq -e '.result' >/dev/null && break; sleep 1; done
+          for _ in $(seq 1 20); do rpc aria2.getVersion ci-secret 2>/dev/null | jq -e '.result' >/dev/null && break; sleep 1; done
 
           rpc aria2.getVersion ci-secret | jq -e '.result.version'
           rpc aria2.getVersion wrong | jq -e '.error.message == "Unauthorized"'
@@ -115,13 +115,13 @@ jobs:
               -d '{"jsonrpc":"2.0","id":1,"method":"aria2.getGlobalOption","params":["token:ci-secret"]}' |
               jq -r '.result["bt-tracker"]'
           }
-          for i in $(seq 1 20); do [ "$(tracker 2>/dev/null)" = "udp://a.example:1337/announce" ] && break; sleep 1; done
+          for _ in $(seq 1 20); do [ "$(tracker 2>/dev/null)" = "udp://a.example:1337/announce" ] && break; sleep 1; done
           # Loaded at start: duplicates and anything that is not a single tracker URI dropped.
           test "$(tracker)" = "udp://a.example:1337/announce"
 
           # Refreshed over RPC while running.
           echo 'udp://b.example:6969/announce' > lists/list.txt
-          for i in $(seq 1 20); do [ "$(tracker)" = "udp://b.example:6969/announce" ] && break; sleep 1; done
+          for _ in $(seq 1 20); do [ "$(tracker)" = "udp://b.example:6969/announce" ] && break; sleep 1; done
           test "$(tracker)" = "udp://b.example:6969/announce"
 
       - name: Container logs
@@ -130,38 +130,19 @@ jobs:
           docker logs aria2 || true
           docker logs trackers || true
 
-  publish:
-    name: publish (${{ matrix.variant }})
+  publish-full:
+    name: publish (full)
     needs: test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    # The http image compiles aria2 for arm64 and armv7 under emulation.
-    timeout-minutes: 90
+    timeout-minutes: 30
     permissions:
       contents: read
       packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - variant: full
-            flavor: latest=auto
-            tags: |
-              type=raw,value=latest,enable={{is_default_branch}}
-              type=semver,pattern={{version}}
-              type=semver,pattern={{major}}.{{minor}}
-              type=sha
-          - variant: http
-            # Never tag the http image as `latest`, which belongs to the full image.
-            flavor: latest=false
-            tags: |
-              type=raw,value=http,enable={{is_default_branch}}
-              type=semver,pattern={{version}},suffix=-http
-              type=semver,pattern={{major}}.{{minor}},suffix=-http
-              type=sha,suffix=-http
     steps:
       - uses: actions/checkout@v7
 
+      # Only `apk add` runs for the other platforms, so emulation is fast enough here.
       - uses: docker/setup-qemu-action@v4
 
       - uses: docker/setup-buildx-action@v4
@@ -176,21 +157,145 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
-          flavor: ${{ matrix.flavor }}
-          tags: ${{ matrix.tags }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
 
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
           context: .
-          target: ${{ matrix.variant }}
+          target: full
           platforms: linux/amd64,linux/arm64,linux/arm/v7
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           # The weekly run rebuilds every layer, so `apk add` picks up updated Alpine packages.
           no-cache: ${{ github.event_name == 'schedule' }}
-          cache-from: type=gha,scope=publish-${{ matrix.variant }}
-          cache-to: type=gha,scope=publish-${{ matrix.variant }},mode=max
+          cache-from: type=gha,scope=publish-full
+          cache-to: type=gha,scope=publish-full,mode=max
           provenance: mode=max
           sbom: true
+
+  # The http image compiles aria2, far too slow under emulation (over 90 minutes): each platform
+  # builds natively on its own runner (the arm runner also runs armv7 natively), pushes by digest,
+  # and publish-http-merge puts the digests together under the tags.
+  publish-http:
+    name: publish (http, ${{ matrix.platform }})
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            runner: ubuntu-latest
+          - platform: linux/arm64
+            runner: ubuntu-24.04-arm
+          - platform: linux/arm/v7
+            runner: ubuntu-24.04-arm
+    steps:
+      - name: Platform name for caches and artifacts
+        run: |
+          platform='${{ matrix.platform }}'
+          echo "PLATFORM_PAIR=${platform//\//-}" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+
+      - name: Build and push by digest
+        id: build
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          target: http
+          platforms: ${{ matrix.platform }}
+          labels: ${{ steps.meta.outputs.labels }}
+          tags: ${{ env.IMAGE }}
+          outputs: type=image,push-by-digest=true,name-canonical=true,push=true
+          # The weekly run rebuilds every layer, so `apk add` picks up updated Alpine packages.
+          no-cache: ${{ github.event_name == 'schedule' }}
+          cache-from: type=gha,scope=publish-http-${{ env.PLATFORM_PAIR }}
+          cache-to: type=gha,scope=publish-http-${{ env.PLATFORM_PAIR }},mode=max
+          provenance: mode=max
+          sbom: true
+
+      - name: Export digest
+        run: |
+          mkdir -p "$RUNNER_TEMP/digests"
+          digest='${{ steps.build.outputs.digest }}'
+          touch "$RUNNER_TEMP/digests/${digest#sha256:}"
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: http-digest-${{ env.PLATFORM_PAIR }}
+          path: ${{ runner.temp }}/digests/*
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-http-merge:
+    name: publish (http)
+    needs: publish-http
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: ${{ runner.temp }}/digests
+          pattern: http-digest-*
+          merge-multiple: true
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          # Never tag the http image as `latest`, which belongs to the full image.
+          flavor: latest=false
+          tags: |
+            type=raw,value=http,enable={{is_default_branch}}
+            type=semver,pattern={{version}},suffix=-http
+            type=semver,pattern={{major}}.{{minor}},suffix=-http
+            type=sha,suffix=-http
+
+      - name: Create the multi-platform image and push its tags
+        working-directory: ${{ runner.temp }}/digests
+        run: |
+          set -eu
+          set -- *; test "$#" -eq 3   # one digest per platform
+          # shellcheck disable=SC2046
+          docker buildx imagetools create \
+            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$DOCKER_METADATA_OUTPUT_JSON") \
+            $(printf '${{ env.IMAGE }}@sha256:%s ' *)
+
+      - name: Inspect
+        run: docker buildx imagetools inspect '${{ fromJSON(steps.meta.outputs.json).tags[0] }}'
