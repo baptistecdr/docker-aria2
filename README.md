@@ -31,7 +31,7 @@ docker compose up -d
 ```
 
 With this repository's [compose.yaml](compose.yaml), the RPC endpoint is `http://127.0.0.1:6800/jsonrpc` and the
-secret is in `rpc_secret.txt`. Use it with a client such as [AriaNg](https://github.com/mayswind/AriaNg) or
+secret is in `rpc_secret.txt`. Use it with a client such as
 [Aria2 Integration](https://github.com/baptistecdr/aria2-integration).
 
 Or with `docker run`:
