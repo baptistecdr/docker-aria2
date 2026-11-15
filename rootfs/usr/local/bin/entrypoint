@@ -55,6 +55,17 @@ if [ -z "${RPC_SECRET}" ] && ! grep -Eq '^[[:space:]]*rpc-secret=.+' "${USER_CON
     fi
 fi
 
+# Tracker list from BT_TRACKERS_URL; on failure the list from aria2.conf / ARIA2_BT_TRACKER stays.
+BT_TRACKERS=
+if [ -n "${BT_TRACKERS_URL:-}" ]; then
+    if BT_TRACKERS="$(trackers fetch)"; then
+        log "loaded $(printf '%s' "${BT_TRACKERS}" | tr ',' '\n' | grep -c .) trackers from BT_TRACKERS_URL"
+    else
+        BT_TRACKERS=
+        log "WARNING: could not load trackers from BT_TRACKERS_URL; using the configured list"
+    fi
+fi
+
 # Build the runtime configuration (readable by the aria2 user only).
 (
     umask 077
@@ -67,6 +78,7 @@ fi
             option="$(printf '%s' "${name#ARIA2_}" | tr 'A-Z_' 'a-z-')"
             printf '%s=%s\n' "${option}" "${value}"
         done
+        [ -z "${BT_TRACKERS}" ] || printf 'bt-tracker=%s\n' "${BT_TRACKERS}"
     } >"${RUN_CONF}"
 )
 
@@ -77,11 +89,18 @@ if [ -n "${RUN_AS}" ]; then
         chown -R "${RUN_AS}" "${CONFIG_DIR}"
     fi
     chown -R "${RUN_AS}" "${RUN_DIR}"
-    # /downloads is never chowned recursively; only check that it is writable.
+    # /downloads is never chowned recursively. A fresh, empty volume (such as the one
+    # Docker creates when nothing is mounted) is handed to the aria2 user.
+    if ! su-exec "${RUN_AS}" test -w /downloads && [ -z "$(ls -A /downloads)" ]; then
+        log "changing owner of the empty /downloads to ${RUN_AS}"
+        chown "${RUN_AS}" /downloads
+    fi
     su-exec "${RUN_AS}" test -w /downloads ||
         log "WARNING: /downloads is not writable by ${RUN_AS}; downloads will fail"
+    [ -z "${BT_TRACKERS_URL:-}" ] || su-exec "${RUN_AS}" trackers loop &
     exec su-exec "${RUN_AS}" aria2c --conf-path="${RUN_CONF}" "$@"
 fi
 
 [ -w /downloads ] || log "WARNING: /downloads is not writable by uid $(id -u); downloads will fail"
+[ -z "${BT_TRACKERS_URL:-}" ] || trackers loop &
 exec aria2c --conf-path="${RUN_CONF}" "$@"
