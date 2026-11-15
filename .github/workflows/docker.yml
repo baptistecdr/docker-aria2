@@ -38,6 +38,8 @@ jobs:
           target: ${{ matrix.variant }}
           load: true
           tags: docker-aria2:test
+          # The weekly run rebuilds every layer, so `apk add` picks up updated Alpine packages.
+          no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha,scope=${{ matrix.variant }}
           cache-to: type=gha,scope=${{ matrix.variant }},mode=max
 
@@ -76,7 +78,9 @@ jobs:
             rpc aria2.getVersion ci-secret | jq -e '.result.enabledFeatures | index("HTTPS")'
           fi
 
-      - name: Same aria2 version as the Alpine package
+      # A warning, not a failure: aria2 and Alpine are bumped by separate pull requests,
+      # so the two versions differ until both have landed.
+      - name: Compare aria2 version with the Alpine package
         if: matrix.variant == 'http'
         run: |
           set -eu
@@ -85,7 +89,9 @@ jobs:
           actual="$(docker run --rm --entrypoint aria2c docker-aria2:test --version | head -n 1)"
           echo "Alpine package: $expected"
           echo "http image:     $actual"
-          test "$expected" = "$actual"
+          if [ "$expected" != "$actual" ]; then
+            echo "::warning title=aria2 versions differ::http image has '$actual', the Alpine package (full image) has '$expected'"
+          fi
 
       - name: Tracker list test
         if: matrix.variant == 'full'
@@ -182,6 +188,8 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          # The weekly run rebuilds every layer, so `apk add` picks up updated Alpine packages.
+          no-cache: ${{ github.event_name == 'schedule' }}
           cache-from: type=gha,scope=publish-${{ matrix.variant }}
           cache-to: type=gha,scope=publish-${{ matrix.variant }},mode=max
           provenance: mode=max
