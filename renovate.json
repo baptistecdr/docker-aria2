@@ -1,0 +1,22 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "github>baptistecdr/renovate-config"
+  ],
+  "ignoreDeps": [
+    "ghcr.io/baptistecdr/docker-aria2"
+  ],
+  "customManagers": [
+    {
+      "description": "aria2 version compiled for the http image (ARG preceded by a `# renovate:` comment)",
+      "customType": "regex",
+      "managerFilePatterns": [
+        "/(^|/)Dockerfile$/"
+      ],
+      "matchStrings": [
+        "#\\s*renovate:\\s*datasource=(?<datasource>\\S+)\\s+depName=(?<depName>\\S+)\\s+extractVersion=(?<extractVersion>\\S+)\\s+ARG\\s+\\w+=(?<currentValue>\\S+)"
+      ],
+      "extractVersionTemplate": "{{{extractVersion}}}"
+    }
+  ]
+}

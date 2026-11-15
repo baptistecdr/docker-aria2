@@ -55,6 +55,12 @@ if [ -z "${RPC_SECRET}" ] && ! grep -Eq '^[[:space:]]*rpc-secret=.+' "${USER_CON
     fi
 fi
 
+# The http image's aria2 is built without BitTorrent: tracker lists don't apply.
+if [ -n "${BT_TRACKERS_URL:-}" ] && ! aria2c --version | grep -q 'BitTorrent'; then
+    log "WARNING: this aria2 has no BitTorrent support; ignoring BT_TRACKERS_URL"
+    unset BT_TRACKERS_URL
+fi
+
 # Tracker list from BT_TRACKERS_URL; on failure the list from aria2.conf / ARIA2_BT_TRACKER stays.
 BT_TRACKERS=
 if [ -n "${BT_TRACKERS_URL:-}" ]; then

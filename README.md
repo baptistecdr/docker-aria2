@@ -15,7 +15,8 @@
 
 ## Features
 
-- aria2 from the official Alpine package: nothing is downloaded or run from the internet at startup
+- aria2 from the official Alpine package; nothing is downloaded or run from the internet at startup
+- An `http` image built without BitTorrent, for HTTP(S)/FTP downloads only
 - Runs as a non-root user (`PUID`/`PGID`, or Docker's `--user`) and refuses to start without an RPC secret
 - Any aria2 option can be set with an `ARIA2_*` environment variable; your `/config/aria2.conf` is never rewritten
 - [Default configuration](rootfs/etc/aria2/aria2.conf) tuned for speed: 16 connections per server, DHT, peer exchange
@@ -43,6 +44,12 @@ docker run -d --name aria2 \
   -p 127.0.0.1:6800:6800 -p 6888:6888 -p 6888:6888/udp \
   ghcr.io/baptistecdr/docker-aria2:latest
 ```
+
+### Without BitTorrent
+
+`ghcr.io/baptistecdr/docker-aria2:http` is aria2 compiled from the same release without BitTorrent and Metalink:
+torrents and magnet links are rejected, nothing listens for peers and only port 6800 is used. Settings are the same,
+minus the BitTorrent ones (ignored with a warning) and `BT_TRACKERS_URL`.
 
 ## Configuration
 
@@ -110,7 +117,7 @@ Check it with `docker exec aria2 wget -qO- https://api6.ipify.org`, which prints
 
 - Install [Docker](https://docs.docker.com/get-docker/)
 - Clone the project
-- Run `docker build -t docker-aria2:dev .`
+- Run `docker build -t docker-aria2:dev .` (add `--target http` for the image without BitTorrent)
 - Run `docker run --rm -e RPC_SECRET=dev -p 6800:6800 docker-aria2:dev`
 
 ## Bugs and feature requests
