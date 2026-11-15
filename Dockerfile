@@ -32,7 +32,7 @@ ENTRYPOINT ["/sbin/tini", "--", "entrypoint"]
 
 # ---------------------------------------------------------------------------
 # aria2 without BitTorrent, built from the release tarball.
-# Keep ARIA2_VERSION equal to the Alpine package's version (checked in CI).
+# ARIA2_VERSION should follow the Alpine package's version; CI warns when they differ.
 FROM ${ALPINE_IMAGE} AS build-http
 
 # renovate: datasource=github-releases depName=aria2/aria2 extractVersion=^release-(?<version>.+)$
