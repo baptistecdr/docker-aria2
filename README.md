@@ -15,8 +15,8 @@
 
 ## Features
 
-- aria2 from the official Alpine package; nothing is downloaded or run from the internet at startup
-- An `http` image built without BitTorrent, for HTTP(S)/FTP downloads only
+- aria2 from Alpine's package; nothing is downloaded or run from the internet at startup
+- An `http` image with aria2 compiled from the official release without BitTorrent, for HTTP(S)/FTP downloads only
 - Runs as a non-root user (`PUID`/`PGID`, or Docker's `--user`) and refuses to start without an RPC secret
 - Any aria2 option can be set with an `ARIA2_*` environment variable; your `/config/aria2.conf` is never rewritten
 - [Default configuration](rootfs/etc/aria2/aria2.conf) tuned for speed: 16 connections per server, DHT, peer exchange
@@ -44,6 +44,10 @@ docker run -d --name aria2 \
   -p 127.0.0.1:6800:6800 -p 6888:6888 -p 6888:6888/udp \
   ghcr.io/baptistecdr/docker-aria2:latest
 ```
+
+`latest` and `http` follow `main`. To pin a version, use a
+[release](https://github.com/baptistecdr/docker-aria2/releases) tag such as `1.0.0` or `1.0.0-http`; each release
+lists its digests.
 
 ### Without BitTorrent
 
@@ -75,7 +79,7 @@ a newer default, delete it and restart.
 | `/config` | `aria2.conf`, session and DHT files. Owned by `PUID:PGID` |
 | `/downloads` | Downloaded files. Must be writable by `PUID:PGID`; an empty folder is taken over automatically |
 | `6800/tcp` | JSON-RPC and WebSocket. **Don't expose it to the internet without TLS** |
-| `6888/tcp+udp` | BitTorrent and DHT. Forward it on your router for faster torrents |
+| `6888/tcp+udp` | BitTorrent and DHT, full image only. Forward it on your router for faster torrents |
 
 ### Tips
 
@@ -104,12 +108,12 @@ the current list is kept. For a fixed list, use `ARIA2_BT_TRACKER` (comma-separa
 
 IPv6 is off by default, as Docker networks don't have it unless configured. To turn it on:
 
-1. Set `ARIA2_DISABLE_IPV6: "false"` and `ARIA2_ENABLE_DHT6: "true"`.
+1. Set `ARIA2_DISABLE_IPV6: "false"` (and `ARIA2_ENABLE_DHT6: "true"` for torrents).
 2. Give the container IPv6, either with:
    - `network_mode: host` (remove `ports:`; RPC is then reachable on all host networks, add
      `ARIA2_RPC_LISTEN_ALL: "false"` to keep it local), or
    - a Docker network with `enable_ipv6: true` (Docker Engine 27+ on Linux picks the subnet itself).
-3. Allow TCP and UDP port 6888 to the host's IPv6 address in your router or firewall.
+3. For torrents, allow TCP and UDP port 6888 to the host's IPv6 address in your router or firewall.
 
 Check it with `docker exec aria2 wget -qO- https://api6.ipify.org`, which prints the container's IPv6 address.
 
