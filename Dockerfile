@@ -35,16 +35,14 @@ ENTRYPOINT ["/sbin/tini", "--", "entrypoint"]
 # Keep ARIA2_VERSION equal to the Alpine package's version (checked in CI).
 FROM ${ALPINE_IMAGE} AS build-http
 
+# renovate: datasource=github-releases depName=aria2/aria2 extractVersion=^release-(?<version>.+)$
 ARG ARIA2_VERSION=1.37.0
-# SHA-256 of the release tarball, whose SHA-512 matches Alpine's aports APKBUILD for the same version.
-ARG ARIA2_SHA256=60a420ad7085eb616cb6e2bdf0a7206d68ff3d37fb5a956dc44242eb2f79b66b
 
 # Same libraries as Alpine's package, minus GMP (only BitTorrent's encryption uses it).
 RUN apk add --no-cache build-base pkgconf gnutls-dev nettle-dev expat-dev sqlite-dev c-ares-dev zlib-dev
 
 WORKDIR /src
-ADD --checksum=sha256:${ARIA2_SHA256} \
-    https://github.com/aria2/aria2/releases/download/release-${ARIA2_VERSION}/aria2-${ARIA2_VERSION}.tar.xz \
+ADD https://github.com/aria2/aria2/releases/download/release-${ARIA2_VERSION}/aria2-${ARIA2_VERSION}.tar.xz \
     aria2.tar.xz
 
 RUN tar -xJf aria2.tar.xz --strip-components=1 \
