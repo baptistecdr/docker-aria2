@@ -1,0 +1,79 @@
+#!/bin/sh
+# Keeps aria2's BitTorrent tracker list up to date from one or more public lists.
+#
+#   trackers fetch   Print the merged list as one comma-separated line (empty on failure).
+#   trackers loop    Refresh aria2's bt-tracker option over RPC every BT_TRACKERS_INTERVAL.
+#
+# Settings (environment):
+#   BT_TRACKERS_URL       Space-separated URLs of plain-text lists, one tracker per line.
+#   BT_TRACKERS_INTERVAL  Refresh interval: seconds, or a number with s/m/h/d (default 1d).
+#                         0 fetches only once, at container start.
+#
+# Lists are treated as untrusted text: only lines that are a single tracker URI
+# (udp, http, https or wss, no spaces, commas, quotes or backslashes) are kept,
+# so a list can never add other aria2 options.
+set -u
+
+RUN_CONF=/run/aria2/aria2.conf
+RETRY_AFTER=300
+
+log() { printf '[trackers] %s\n' "$*"; }
+
+fetch() {
+    [ -n "${BT_TRACKERS_URL:-}" ] || return 1
+    list="$(
+        for url in ${BT_TRACKERS_URL}; do
+            wget -q -T 15 -O - "${url}" || log "could not download ${url}" >&2
+        done |
+            tr -d '\r' |
+            sed 's/^[[:space:]]*//; s/[[:space:]]*$//' |
+            grep -E '^(udp|https?|wss)://[]A-Za-z0-9._~:/?#@!$&()*+;=%[-]+$' |
+            awk '!seen[$0]++' |
+            paste -sd, -
+    )"
+    [ -n "${list}" ] || return 1
+    printf '%s\n' "${list}"
+}
+
+# Last value of an option in the runtime configuration.
+conf_value() {
+    grep -E "^[[:space:]]*$1=" "${RUN_CONF}" | tail -n 1 | cut -d= -f2-
+}
+
+json_escape() {
+    printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g'
+}
+
+push() {
+    port="$(conf_value rpc-listen-port)"
+    secret="$(json_escape "$(conf_value rpc-secret)")"
+    body="{\"jsonrpc\":\"2.0\",\"id\":\"trackers\",\"method\":\"aria2.changeGlobalOption\",\"params\":[\"token:${secret}\",{\"bt-tracker\":\"$1\"}]}"
+    wget -q -T 10 -O - --header 'Content-Type: application/json' \
+        --post-data "${body}" "http://127.0.0.1:${port:-6800}/jsonrpc" 2>/dev/null |
+        grep -q '"result":"OK"'
+}
+
+loop() {
+    interval="${BT_TRACKERS_INTERVAL:-1d}"
+    [ "${interval}" = 0 ] && return 0
+    if ! printf '%s' "${interval}" | grep -Eq '^[0-9]+[smhd]?$'; then
+        log "invalid BT_TRACKERS_INTERVAL '${interval}', using 1d"
+        interval=1d
+    fi
+    wait_for="${interval}"
+    while sleep "${wait_for}"; do
+        if list="$(fetch)" && push "${list}"; then
+            log "updated: $(printf '%s' "${list}" | tr ',' '\n' | grep -c .) trackers (applies to torrents added from now on)"
+            wait_for="${interval}"
+        else
+            log "update failed, keeping the current list; retrying in ${RETRY_AFTER}s"
+            wait_for="${RETRY_AFTER}"
+        fi
+    done
+}
+
+case "${1:-}" in
+    fetch) fetch ;;
+    loop) loop ;;
+    *) echo "usage: trackers fetch|loop" >&2; exit 2 ;;
+esac

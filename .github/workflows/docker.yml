@@ -60,9 +60,41 @@ jobs:
           rpc aria2.getGlobalOption ci-secret | jq -e '.result["max-concurrent-downloads"] == "7"'
           docker exec aria2 ps -o user,args | grep -E '^1000 +aria2c'
 
+      - name: Tracker list test
+        run: |
+          set -eu
+          mkdir -p lists
+          printf '%s\r\n' 'udp://a.example:1337/announce' 'udp://a.example:1337/announce' \
+            'on-download-complete=/bin/sh' 'udp://x.example/a,on-download-complete=/bin/sh' > lists/list.txt
+          (cd lists && python3 -m http.server 8080 >/dev/null 2>&1 &)
+          sleep 1
+
+          docker run -d --name trackers -p 6801:6800 \
+            --add-host=host.docker.internal:host-gateway \
+            -e RPC_SECRET=ci-secret \
+            -e BT_TRACKERS_URL=http://host.docker.internal:8080/list.txt \
+            -e BT_TRACKERS_INTERVAL=3s \
+            docker-aria2:test
+
+          tracker() {
+            curl -sS http://127.0.0.1:6801/jsonrpc \
+              -d '{"jsonrpc":"2.0","id":1,"method":"aria2.getGlobalOption","params":["token:ci-secret"]}' |
+              jq -r '.result["bt-tracker"]'
+          }
+          for i in $(seq 1 20); do [ "$(tracker 2>/dev/null)" = "udp://a.example:1337/announce" ] && break; sleep 1; done
+          # Loaded at start: duplicates and anything that is not a single tracker URI dropped.
+          test "$(tracker)" = "udp://a.example:1337/announce"
+
+          # Refreshed over RPC while running.
+          echo 'udp://b.example:6969/announce' > lists/list.txt
+          for i in $(seq 1 20); do [ "$(tracker)" = "udp://b.example:6969/announce" ] && break; sleep 1; done
+          test "$(tracker)" = "udp://b.example:6969/announce"
+
       - name: Container logs
         if: always()
-        run: docker logs aria2 || true
+        run: |
+          docker logs aria2 || true
+          docker logs trackers || true
 
   publish:
     needs: test

@@ -50,7 +50,7 @@ then `ARIA2_*` variables, then extra arguments passed to the container (`docker 
 | Path / port | Purpose |
 |---|---|
 | `/config` | `aria2.conf` (created on first start), session and DHT files. Owned by `PUID:PGID`. |
-| `/downloads` | Downloaded files. Never chowned; it must be writable by `PUID:PGID`. |
+| `/downloads` | Downloaded files. Must be writable by `PUID:PGID`; only an empty folder is handed to that user automatically, existing files are never chowned. |
 | `6800/tcp` | JSON-RPC and WebSocket. Do not expose it to the internet without TLS. |
 | `6888/tcp+udp` | BitTorrent and DHT. Change with `ARIA2_LISTEN_PORT` and `ARIA2_DHT_LISTEN_PORT`. |
 
@@ -81,8 +81,29 @@ To get a newer default, delete or rename your copy and restart the container.
 
 ### BitTorrent trackers
 
-The tracker list is fixed in the image; nothing is fetched when the container starts.
-Replace it with your own (comma-separated), or set it to an empty value to use DHT and peer exchange only:
+By default the image uses a fixed list of 6 long-running public trackers.
+
+**Automatic updates (opt-in).** Point `BT_TRACKERS_URL` at a maintained list.
+[ngosang/trackerslist](https://github.com/ngosang/trackerslist) `trackers_best.txt` (about 20 trackers, checked daily) is a good choice:
+
+```yaml
+BT_TRACKERS_URL: https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt
+BT_TRACKERS_INTERVAL: 1d
+```
+
+| Variable | Default | Description |
+|---|---|---|
+| `BT_TRACKERS_URL` | | One or more URLs (space-separated) of plain-text lists, one tracker per line. Lists are merged and duplicates removed. |
+| `BT_TRACKERS_INTERVAL` | `1d` | How often to refresh: seconds, or a number with `s`, `m`, `h` or `d`. `0` loads the list only at start. |
+
+- The list is loaded at start, then refreshed in the background over RPC, without restarting aria2.
+- If a download fails, aria2 keeps its current list and the refresh is retried after 5 minutes.
+- Only text is downloaded, never scripts. Each line must be a single `udp://`, `http(s)://` or `wss://` tracker address;
+  anything else is dropped, so a list can't change other aria2 settings.
+- aria2 only gives a new list to torrents added afterwards. Running torrents keep their trackers.
+- When `BT_TRACKERS_URL` is set and loads, it replaces `ARIA2_BT_TRACKER` and the list in `aria2.conf`.
+
+**Fixed list.** Set your own (comma-separated), or an empty value to use DHT and peer exchange only:
 
 ```yaml
 ARIA2_BT_TRACKER: "udp://tracker.opentrackr.org:1337/announce,udp://open.demonii.com:1337/announce"

@@ -11,7 +11,9 @@ services:
       RPC_SECRET_FILE: /run/secrets/aria2_rpc_secret
       # Any aria2 option, as ARIA2_<OPTION_IN_UPPER_SNAKE_CASE>:
       # ARIA2_MAX_CONCURRENT_DOWNLOADS: "10"
-      # ARIA2_BT_TRACKER: "udp://tracker.example.org:1337/announce"
+      # Keep the BitTorrent tracker list up to date (don't use with private trackers):
+      # BT_TRACKERS_URL: https://raw.githubusercontent.com/ngosang/trackerslist/master/trackers_best.txt
+      # BT_TRACKERS_INTERVAL: 1d
     secrets:
       - aria2_rpc_secret
     volumes:
