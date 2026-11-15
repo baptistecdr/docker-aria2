@@ -113,6 +113,81 @@ ARIA2_BT_TRACKER: "udp://tracker.opentrackr.org:1337/announce,udp://open.demonii
 > aria2 adds these trackers to **every** torrent, including private ones. If you use private trackers,
 > set `ARIA2_BT_TRACKER=` (empty) so their torrents aren't announced to public trackers, which most private trackers forbid.
 
+### IPv6
+
+IPv6 is **off by default**: Docker networks have no IPv6 unless you set it up, and aria2 would otherwise
+waste time on IPv6 addresses it can never reach.
+
+Turning it on is worth it if your connection has IPv6, especially behind carrier-grade NAT (CGNAT) or when you
+can't forward ports: many torrent peers are directly reachable over IPv6, and so are you.
+
+It takes two changes: IPv6 in aria2, and IPv6 in Docker.
+
+**1. Enable it in aria2.** Add to `environment:` (this also works on existing installs, no need to edit `aria2.conf`):
+
+```yaml
+ARIA2_DISABLE_IPV6: "false"
+ARIA2_ENABLE_DHT6: "true"
+```
+
+**2. Give the container IPv6.** Pick one:
+
+<details>
+<summary><b>Option A: host networking</b> (simplest)</summary>
+
+aria2 uses the host's addresses directly, IPv4 and IPv6, with no port mapping.
+
+```yaml
+services:
+  aria2:
+    network_mode: host
+    # remove the `ports:` section
+```
+
+The RPC port (6800) is then reachable on every network the host is on, and only the RPC secret protects it.
+To limit it to the host, add `ARIA2_RPC_LISTEN_ALL: "false"`.
+
+</details>
+
+<details>
+<summary><b>Option B: a Docker network with IPv6</b></summary>
+
+Needs Linux with Docker Engine 27 or later, which picks an IPv6 subnet automatically.
+
+```yaml
+services:
+  aria2:
+    # keep the `ports:` section; 6888 is then published on IPv6 too
+    networks:
+      - aria2
+
+networks:
+  aria2:
+    enable_ipv6: true
+```
+
+The container gets a private IPv6 address and Docker translates it, like IPv4.
+On older Docker versions, also set a subnet under `ipam.config` (for example `fd00:a2::/64`).
+
+</details>
+
+**3. Let incoming connections in.** Allow TCP and UDP port 6888 over IPv6 in your router or firewall.
+IPv6 has no port forwarding: most routers block incoming IPv6 by default, and you open the port for the Docker host's address instead.
+
+**Check it works:**
+
+```bash
+docker exec aria2 sh -c 'wget -q -T 10 -O - https://api6.ipify.org; echo'   # prints the IPv6 address the container goes out with
+```
+
+`api6.ipify.org` only has an IPv6 address, so this fails if the container has no working IPv6.
+Once a torrent is running, `docker exec aria2 netstat -ln | grep 6888` shows aria2 listening on `:::6888`
+(aria2 only opens that port while a torrent is active), and `/config/dht6.dat` appears when aria2 stops: the IPv6 DHT found peers.
+
+> [!NOTE]
+> On Docker Desktop (macOS, Windows), IPv6 for containers depends on the version and its network settings.
+> Option B works on recent versions; run the check above to confirm. Option A only reaches the Docker Desktop VM, not your Mac or PC's network.
+
 ## Image tags
 
 | Tag | Built from |
