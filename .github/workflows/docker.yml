@@ -48,11 +48,12 @@ jobs:
             -e ARIA2_MAX_CONCURRENT_DOWNLOADS=7 \
             docker-aria2:test
 
+          # No `curl -f`: aria2 answers errors (such as a wrong token) with HTTP 400 and a JSON body.
           rpc() {
-            curl -fsS http://127.0.0.1:6800/jsonrpc \
+            curl -sS http://127.0.0.1:6800/jsonrpc \
               -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[\"token:$2\"]}"
           }
-          for i in $(seq 1 20); do rpc aria2.getVersion ci-secret >/dev/null 2>&1 && break; sleep 1; done
+          for i in $(seq 1 20); do rpc aria2.getVersion ci-secret 2>/dev/null | jq -e '.result' >/dev/null && break; sleep 1; done
 
           rpc aria2.getVersion ci-secret | jq -e '.result.version'
           rpc aria2.getVersion wrong | jq -e '.error.message == "Unauthorized"'
