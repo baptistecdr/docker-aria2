@@ -1,0 +1,4 @@
+#!/bin/sh
+# Healthy when the aria2 RPC port accepts connections.
+port="$(grep -E '^[[:space:]]*rpc-listen-port=' /run/aria2/aria2.conf 2>/dev/null | tail -n 1 | cut -d= -f2)"
+exec nc -z -w 3 127.0.0.1 "${port:-6800}"

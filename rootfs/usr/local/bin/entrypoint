@@ -1,0 +1,87 @@
+#!/bin/sh
+# Prepares /config, builds the runtime configuration and starts aria2c.
+#
+# The user's /config/aria2.conf is never modified. The runtime configuration in
+# /run/aria2/aria2.conf is that file followed by the overrides taken from the
+# environment; aria2 keeps the last value it reads for an option.
+set -eu
+
+CONFIG_DIR=/config
+USER_CONF="${CONFIG_DIR}/aria2.conf"
+RUN_DIR=/run/aria2
+RUN_CONF="${RUN_DIR}/aria2.conf"
+
+log() { printf '[entrypoint] %s\n' "$*"; }
+die() { printf '[entrypoint] ERROR: %s\n' "$*" >&2; exit 1; }
+
+# Arguments starting with "-" are passed to aria2c; anything else is run as is
+# (for example `docker run ... sh`).
+if [ "$#" -gt 0 ] && [ "${1#-}" = "$1" ]; then
+    exec "$@"
+fi
+
+case "${PUID}" in '' | *[!0-9]*) die "PUID must be a number, got '${PUID}'" ;; esac
+case "${PGID}" in '' | *[!0-9]*) die "PGID must be a number, got '${PGID}'" ;; esac
+
+umask "${UMASK}"
+
+# When the container is started with `--user`, run as that user directly.
+if [ "$(id -u)" -eq 0 ]; then
+    RUN_AS="${PUID}:${PGID}"
+else
+    RUN_AS=
+    log "running as uid $(id -u); PUID/PGID are ignored"
+fi
+
+mkdir -p "${CONFIG_DIR}" "${RUN_DIR}"
+
+if [ ! -f "${USER_CONF}" ]; then
+    log "creating ${USER_CONF} from the default configuration"
+    cp /etc/aria2/aria2.conf "${USER_CONF}"
+fi
+[ -f "${CONFIG_DIR}/aria2.session" ] || : >"${CONFIG_DIR}/aria2.session"
+
+# RPC secret: RPC_SECRET_FILE (Docker secrets), then RPC_SECRET, then aria2.conf.
+RPC_SECRET="${RPC_SECRET:-}"
+if [ -n "${RPC_SECRET_FILE:-}" ]; then
+    [ -r "${RPC_SECRET_FILE}" ] || die "cannot read RPC_SECRET_FILE '${RPC_SECRET_FILE}'"
+    RPC_SECRET="$(tr -d '\r\n' <"${RPC_SECRET_FILE}")"
+fi
+if [ -z "${RPC_SECRET}" ] && ! grep -Eq '^[[:space:]]*rpc-secret=.+' "${USER_CONF}"; then
+    if [ "${ALLOW_NO_RPC_SECRET:-false}" = "true" ]; then
+        log "WARNING: RPC is enabled without a secret; anyone who can reach the RPC port controls aria2"
+    else
+        die "no RPC secret: set RPC_SECRET, RPC_SECRET_FILE or rpc-secret in ${USER_CONF} (or ALLOW_NO_RPC_SECRET=true)"
+    fi
+fi
+
+# Build the runtime configuration (readable by the aria2 user only).
+(
+    umask 077
+    {
+        cat "${USER_CONF}"
+        printf '\n# ---- overrides from the environment ----\n'
+        [ -z "${RPC_SECRET}" ] || printf 'rpc-secret=%s\n' "${RPC_SECRET}"
+        # ARIA2_MAX_CONCURRENT_DOWNLOADS=10 -> max-concurrent-downloads=10
+        env | grep '^ARIA2_[A-Z0-9_]*=' | sort | while IFS='=' read -r name value; do
+            option="$(printf '%s' "${name#ARIA2_}" | tr 'A-Z_' 'a-z-')"
+            printf '%s=%s\n' "${option}" "${value}"
+        done
+    } >"${RUN_CONF}"
+)
+
+if [ -n "${RUN_AS}" ]; then
+    # Only take ownership of /config when needed, so large folders are not walked on every start.
+    if [ "$(stat -c '%u:%g' "${CONFIG_DIR}")" != "${RUN_AS}" ]; then
+        log "changing owner of ${CONFIG_DIR} to ${RUN_AS}"
+        chown -R "${RUN_AS}" "${CONFIG_DIR}"
+    fi
+    chown -R "${RUN_AS}" "${RUN_DIR}"
+    # /downloads is never chowned recursively; only check that it is writable.
+    su-exec "${RUN_AS}" test -w /downloads ||
+        log "WARNING: /downloads is not writable by ${RUN_AS}; downloads will fail"
+    exec su-exec "${RUN_AS}" aria2c --conf-path="${RUN_CONF}" "$@"
+fi
+
+[ -w /downloads ] || log "WARNING: /downloads is not writable by uid $(id -u); downloads will fail"
+exec aria2c --conf-path="${RUN_CONF}" "$@"

@@ -1,0 +1,108 @@
+name: Docker
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  schedule:
+    # Weekly rebuild to pick up Alpine security updates.
+    - cron: "17 4 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build test image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          load: true
+          tags: docker-aria2:test
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke test
+        run: |
+          set -eu
+          # Refuses to start without an RPC secret.
+          if docker run --rm docker-aria2:test; then
+            echo "container started without an RPC secret" >&2
+            exit 1
+          fi
+
+          docker run -d --name aria2 -p 6800:6800 \
+            -e RPC_SECRET=ci-secret \
+            -e ARIA2_MAX_CONCURRENT_DOWNLOADS=7 \
+            docker-aria2:test
+
+          rpc() {
+            curl -fsS http://127.0.0.1:6800/jsonrpc \
+              -d "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"$1\",\"params\":[\"token:$2\"]}"
+          }
+          for i in $(seq 1 20); do rpc aria2.getVersion ci-secret >/dev/null 2>&1 && break; sleep 1; done
+
+          rpc aria2.getVersion ci-secret | jq -e '.result.version'
+          rpc aria2.getVersion wrong | jq -e '.error.message == "Unauthorized"'
+          rpc aria2.getGlobalOption ci-secret | jq -e '.result["max-concurrent-downloads"] == "7"'
+          docker exec aria2 ps -o user,args | grep -E '^1000 +aria2c'
+
+      - name: Container logs
+        if: always()
+        run: docker logs aria2 || true
+
+  publish:
+    needs: test
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-qemu-action@v4
+
+      - uses: docker/setup-buildx-action@v4
+
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ env.IMAGE }}
+          tags: |
+            type=raw,value=latest,enable={{is_default_branch}}
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=sha
+
+      - name: Build and push
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64,linux/arm/v7
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: mode=max
+          sbom: true

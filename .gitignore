@@ -1,0 +1,4 @@
+config/
+downloads/
+rpc_secret.txt
+.DS_Store

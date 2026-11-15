@@ -1,0 +1,34 @@
+services:
+  aria2:
+    image: ghcr.io/baptistecdr/docker-aria2:latest
+    container_name: aria2
+    restart: unless-stopped
+    environment:
+      PUID: "1000"
+      PGID: "1000"
+      UMASK: "022"
+      TZ: Europe/Paris
+      RPC_SECRET_FILE: /run/secrets/aria2_rpc_secret
+      # Any aria2 option, as ARIA2_<OPTION_IN_UPPER_SNAKE_CASE>:
+      # ARIA2_MAX_CONCURRENT_DOWNLOADS: "10"
+      # ARIA2_BT_TRACKER: "udp://tracker.example.org:1337/announce"
+    secrets:
+      - aria2_rpc_secret
+    volumes:
+      - ./config:/config
+      - ./downloads:/downloads
+    ports:
+      # Keep RPC on localhost (or a trusted network) unless it sits behind a reverse proxy with TLS.
+      - "127.0.0.1:6800:6800"
+      - "6888:6888/tcp"
+      - "6888:6888/udp"
+    logging:
+      driver: json-file
+      options:
+        max-size: 1m
+        max-file: "3"
+
+secrets:
+  aria2_rpc_secret:
+    # Create it with: openssl rand -hex 24 > rpc_secret.txt
+    file: ./rpc_secret.txt
