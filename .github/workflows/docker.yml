@@ -18,8 +18,14 @@ env:
 
 jobs:
   test:
+    name: test (${{ matrix.variant }})
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        # full: aria2 from Alpine, with BitTorrent. http: built from source without BitTorrent.
+        variant: [full, http]
     steps:
       - uses: actions/checkout@v7
 
@@ -29,10 +35,11 @@ jobs:
         uses: docker/build-push-action@v7
         with:
           context: .
+          target: ${{ matrix.variant }}
           load: true
           tags: docker-aria2:test
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=${{ matrix.variant }}
+          cache-to: type=gha,scope=${{ matrix.variant }},mode=max
 
       - name: Smoke test
         run: |
@@ -58,9 +65,30 @@ jobs:
           rpc aria2.getVersion ci-secret | jq -e '.result.version'
           rpc aria2.getVersion wrong | jq -e '.error.message == "Unauthorized"'
           rpc aria2.getGlobalOption ci-secret | jq -e '.result["max-concurrent-downloads"] == "7"'
+          rpc aria2.getGlobalOption ci-secret | jq -e '.result["disable-ipv6"] == "true"'
           docker exec aria2 ps -o user,args | grep -E '^1000 +aria2c'
 
+          # BitTorrent is built in only in the full image.
+          if [ "${{ matrix.variant }}" = full ]; then
+            rpc aria2.getVersion ci-secret | jq -e '.result.enabledFeatures | index("BitTorrent")'
+          else
+            rpc aria2.getVersion ci-secret | jq -e '.result.enabledFeatures | index("BitTorrent") | not'
+            rpc aria2.getVersion ci-secret | jq -e '.result.enabledFeatures | index("HTTPS")'
+          fi
+
+      - name: Same aria2 version as the Alpine package
+        if: matrix.variant == 'http'
+        run: |
+          set -eu
+          alpine="$(sed -n 's/^ARG ALPINE_IMAGE=//p' Dockerfile)"
+          expected="$(docker run --rm "$alpine" sh -c 'apk add -q --no-cache aria2 && aria2c --version | head -n 1')"
+          actual="$(docker run --rm --entrypoint aria2c docker-aria2:test --version | head -n 1)"
+          echo "Alpine package: $expected"
+          echo "http image:     $actual"
+          test "$expected" = "$actual"
+
       - name: Tracker list test
+        if: matrix.variant == 'full'
         run: |
           set -eu
           mkdir -p lists
@@ -97,13 +125,34 @@ jobs:
           docker logs trackers || true
 
   publish:
+    name: publish (${{ matrix.variant }})
     needs: test
     if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    # The http image compiles aria2 for arm64 and armv7 under emulation.
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - variant: full
+            flavor: latest=auto
+            tags: |
+              type=raw,value=latest,enable={{is_default_branch}}
+              type=semver,pattern={{version}}
+              type=semver,pattern={{major}}.{{minor}}
+              type=sha
+          - variant: http
+            # Never tag the http image as `latest`, which belongs to the full image.
+            flavor: latest=false
+            tags: |
+              type=raw,value=http,enable={{is_default_branch}}
+              type=semver,pattern={{version}},suffix=-http
+              type=semver,pattern={{major}}.{{minor}},suffix=-http
+              type=sha,suffix=-http
     steps:
       - uses: actions/checkout@v7
 
@@ -121,21 +170,19 @@ jobs:
         uses: docker/metadata-action@v6
         with:
           images: ${{ env.IMAGE }}
-          tags: |
-            type=raw,value=latest,enable={{is_default_branch}}
-            type=semver,pattern={{version}}
-            type=semver,pattern={{major}}.{{minor}}
-            type=sha
+          flavor: ${{ matrix.flavor }}
+          tags: ${{ matrix.tags }}
 
       - name: Build and push
         uses: docker/build-push-action@v7
         with:
           context: .
+          target: ${{ matrix.variant }}
           platforms: linux/amd64,linux/arm64,linux/arm/v7
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          cache-from: type=gha,scope=publish-${{ matrix.variant }}
+          cache-to: type=gha,scope=publish-${{ matrix.variant }},mode=max
           provenance: mode=max
           sbom: true

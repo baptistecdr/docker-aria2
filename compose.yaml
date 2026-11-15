@@ -1,5 +1,6 @@
 services:
   aria2:
+    # `:http` for an aria2 without BitTorrent (then remove the 6888 ports).
     image: ghcr.io/baptistecdr/docker-aria2:latest
     container_name: aria2
     restart: unless-stopped
