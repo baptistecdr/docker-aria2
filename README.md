@@ -56,13 +56,41 @@ then `ARIA2_*` variables, then extra arguments passed to the container (`docker 
 
 Changing the RPC port? Set `ARIA2_RPC_LISTEN_PORT`; the health check follows it.
 
+## Download speed
+
+The [default configuration](rootfs/etc/aria2/aria2.conf) is tuned for speed:
+
+- **Links (HTTP/FTP):** 16 connections per server, files split into up to 32 parts of at least 4 MiB,
+  the fastest mirror preferred, and stalled connections dropped after 30 s and retried.
+- **Torrents:** DHT (bootstrapped on first start), peer exchange, local peer discovery,
+  a built-in list of long-running public trackers, up to 256 peers per torrent,
+  and seeding torrents don't count against the 5 parallel downloads.
+- **Disk:** a 64 MiB write cache, and aria2 adjusts the number of parallel downloads to the bandwidth.
+
+What makes the biggest difference is outside aria2:
+
+1. **Forward port 6888 TCP and UDP** on your router to the Docker host. Without incoming connections,
+   torrents can only reach some of the peers.
+2. **On ext4, xfs or btrfs**, set `ARIA2_FILE_ALLOCATION=falloc` to reserve file space instantly and avoid fragmentation.
+3. **On a slow upload link**, cap upload (`ARIA2_MAX_OVERALL_UPLOAD_LIMIT=1M`, about 80 % of your upload speed)
+   so it doesn't choke downloads.
+4. **On a small device** (Raspberry Pi, NAS), lower `ARIA2_DISK_CACHE` and `ARIA2_BT_MAX_PEERS` if memory or CPU is tight.
+
+The configuration is copied to `/config/aria2.conf` only when that file doesn't exist.
+To get a newer default, delete or rename your copy and restart the container.
+
 ### BitTorrent trackers
 
-No tracker list is fetched automatically. Set one yourself:
+The tracker list is fixed in the image; nothing is fetched when the container starts.
+Replace it with your own (comma-separated), or set it to an empty value to use DHT and peer exchange only:
 
 ```yaml
 ARIA2_BT_TRACKER: "udp://tracker.opentrackr.org:1337/announce,udp://open.demonii.com:1337/announce"
 ```
+
+> [!WARNING]
+> aria2 adds these trackers to **every** torrent, including private ones. If you use private trackers,
+> set `ARIA2_BT_TRACKER=` (empty) so their torrents aren't announced to public trackers, which most private trackers forbid.
 
 ## Image tags
 
